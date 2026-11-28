@@ -1,0 +1,61 @@
+name: Extract Maya Office assets
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out Maya's Office repository
+        uses: actions/checkout@v4
+
+      - name: Extract all four ZIP archives safely
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          import json
+
+          root = Path(".").resolve()
+          output = Path("maya-office-extracted").resolve()
+          output.mkdir(exist_ok=True)
+          archives = sorted(root.glob("Maya_office_graphics_part*.zip"))
+          if not archives:
+              raise SystemExit("No Maya_office_graphics_part*.zip files found in the repository root.")
+          inventory = []
+          for archive in archives:
+              with ZipFile(archive) as zf:
+                  for item in zf.infolist():
+                      if item.is_dir():
+                          continue
+                      target = (output / archive.stem / item.filename).resolve()
+                      if not target.is_relative_to(output):
+                          raise SystemExit(f"Unsafe path in archive: {item.filename}")
+                      target.parent.mkdir(parents=True, exist_ok=True)
+                      with zf.open(item) as src, target.open("wb") as dst:
+                          dst.write(src.read())
+                      inventory.append({
+                          "archive": archive.name,
+                          "path": str(target.relative_to(output)),
+                          "bytes": target.stat().st_size,
+                          "extension": target.suffix.lower()
+                      })
+          (output / "asset-inventory.json").write_text(json.dumps(inventory, indent=2))
+          print(f"Extracted {len(inventory)} files from {len(archives)} archives.")
+          for item in inventory:
+              print(f'{item["extension"] or "[no extension]"}  {item["bytes"]} bytes  {item["path"]}')
+          PY
+
+      - name: Package extracted assets for retrieval
+        uses: actions/upload-artifact@v4
+        with:
+          name: maya-office-extracted-assets
+          path: maya-office-extracted/
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 7
